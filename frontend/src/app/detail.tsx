@@ -8,10 +8,12 @@ import {
   ScamText,
   SurfaceCard,
 } from '@/components/scamshield-ui';
+import { SmsAssessmentStatus } from '@/components/sms-assessment-status';
 import { Colors, Spacing } from '@/constants/theme';
 import { analyzeMessage } from '@/features/analysis/rule-based-analyzer';
 import { getRouteParam } from '@/features/analysis/route-params';
 import type { AnalysisFinding } from '@/features/analysis/types';
+import { useSmsAssessment } from '@/features/sms-detection/use-sms-assessment';
 
 type MessagePart = {
   text: string;
@@ -45,15 +47,30 @@ function splitHighlightedMessage(message: string, findings: AnalysisFinding[]): 
 }
 
 export default function DetailScreen() {
-  const params = useLocalSearchParams<{ message?: string | string[] }>();
-  const message = getRouteParam(params.message);
-  const analysis = useMemo(() => analyzeMessage(message), [message]);
+  const params = useLocalSearchParams<{
+    assessmentId?: string | string[];
+    message?: string | string[];
+  }>();
+  const assessmentId = getRouteParam(params.assessmentId);
+  const messageParam = getRouteParam(params.message);
+  const storedAssessment = useSmsAssessment(assessmentId);
+  const localAnalysis = useMemo(
+    () => (assessmentId ? undefined : analyzeMessage(messageParam)),
+    [assessmentId, messageParam],
+  );
+  const isStoredAssessment = storedAssessment.status === 'loaded';
+  const message = isStoredAssessment ? storedAssessment.record.message : messageParam;
+  const analysis = isStoredAssessment ? storedAssessment.record.analysis : localAnalysis;
   const messageParts = useMemo(
-    () => splitHighlightedMessage(message, analysis.findings),
-    [message, analysis.findings],
+    () => (analysis ? splitHighlightedMessage(message, analysis.findings) : []),
+    [message, analysis],
   );
 
-  if (!message) {
+  if (assessmentId && storedAssessment.status !== 'loaded') {
+    return <SmsAssessmentStatus state={storedAssessment} />;
+  }
+
+  if (!message || !analysis) {
     return (
       <ScamScreen>
         <ScamText variant="screenTitle">No message to review</ScamText>
@@ -70,7 +87,10 @@ export default function DetailScreen() {
         onPress={() =>
           router.canGoBack()
             ? router.back()
-            : router.replace({ pathname: '/result', params: { message } })
+            : router.replace({
+                pathname: '/result',
+                params: assessmentId ? { assessmentId } : { message },
+              })
         }
         style={styles.backButton}
       />
@@ -120,7 +140,12 @@ export default function DetailScreen() {
 
       <ActionButton
         label="What should I do?"
-        onPress={() => router.push({ pathname: '/actions', params: { message } })}
+        onPress={() =>
+          router.push({
+            pathname: '/actions',
+            params: assessmentId ? { assessmentId } : { message },
+          })
+        }
       />
     </ScamScreen>
   );

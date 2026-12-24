@@ -8,24 +8,41 @@ import {
   ScamText,
   SurfaceCard,
 } from '@/components/scamshield-ui';
+import { SmsAssessmentStatus } from '@/components/sms-assessment-status';
 import { Colors, Spacing } from '@/constants/theme';
 import { analyzeMessage } from '@/features/analysis/rule-based-analyzer';
 import { getRouteParam } from '@/features/analysis/route-params';
+import { useSmsAssessment } from '@/features/sms-detection/use-sms-assessment';
 import { openExternalUrl } from '@/utils/open-external-url';
 import { HOME_ROUTE } from '@/utils/routes';
 
 export default function ActionsScreen() {
-  const params = useLocalSearchParams<{ message?: string | string[] }>();
-  const message = getRouteParam(params.message);
-  const analysis = useMemo(() => analyzeMessage(message), [message]);
-  const findingIds = new Set(analysis.findings.map((finding) => finding.id));
+  const params = useLocalSearchParams<{
+    assessmentId?: string | string[];
+    message?: string | string[];
+  }>();
+  const assessmentId = getRouteParam(params.assessmentId);
+  const messageParam = getRouteParam(params.message);
+  const storedAssessment = useSmsAssessment(assessmentId);
+  const localAnalysis = useMemo(
+    () => (assessmentId ? undefined : analyzeMessage(messageParam)),
+    [assessmentId, messageParam],
+  );
+  const isStoredAssessment = storedAssessment.status === 'loaded';
+  const message = isStoredAssessment ? storedAssessment.record.message : messageParam;
+  const analysis = isStoredAssessment ? storedAssessment.record.analysis : localAnalysis;
+  const findingIds = new Set(analysis?.findings.map((finding) => finding.id) ?? []);
   const urgent =
-    analysis.riskLevel === 'High' ||
+    analysis?.riskLevel === 'High' ||
     findingIds.has('payment-pressure') ||
     findingIds.has('digital-arrest');
   const needsOtpWarning = findingIds.has('otp-request');
 
-  if (!message) {
+  if (assessmentId && storedAssessment.status !== 'loaded') {
+    return <SmsAssessmentStatus state={storedAssessment} />;
+  }
+
+  if (!message || !analysis) {
     return (
       <ScamScreen>
         <ScamText variant="screenTitle">Recommendations unavailable</ScamText>
@@ -43,7 +60,10 @@ export default function ActionsScreen() {
         onPress={() =>
           router.canGoBack()
             ? router.back()
-            : router.replace({ pathname: '/result', params: { message } })
+            : router.replace({
+                pathname: '/result',
+                params: assessmentId ? { assessmentId } : { message },
+              })
         }
         style={styles.backButton}
       />

@@ -8,10 +8,12 @@ import {
   ScamText,
   SurfaceCard,
 } from '@/components/scamshield-ui';
+import { SmsAssessmentStatus } from '@/components/sms-assessment-status';
 import { Colors, Spacing } from '@/constants/theme';
 import { analyzeMessage } from '@/features/analysis/rule-based-analyzer';
 import { getRouteParam } from '@/features/analysis/route-params';
 import type { RiskLevel } from '@/features/analysis/types';
+import { useSmsAssessment } from '@/features/sms-detection/use-sms-assessment';
 
 const riskColors: Record<RiskLevel, string> = {
   Low: '#25734B',
@@ -20,12 +22,26 @@ const riskColors: Record<RiskLevel, string> = {
 };
 
 export default function ResultScreen() {
-  const params = useLocalSearchParams<{ message?: string | string[] }>();
-  const message = getRouteParam(params.message);
-  const analysis = useMemo(() => analyzeMessage(message), [message]);
-  const riskColor = riskColors[analysis.riskLevel];
+  const params = useLocalSearchParams<{
+    assessmentId?: string | string[];
+    message?: string | string[];
+  }>();
+  const assessmentId = getRouteParam(params.assessmentId);
+  const messageParam = getRouteParam(params.message);
+  const storedAssessment = useSmsAssessment(assessmentId);
+  const localAnalysis = useMemo(
+    () => (assessmentId ? undefined : analyzeMessage(messageParam)),
+    [assessmentId, messageParam],
+  );
+  const isStoredAssessment = storedAssessment.status === 'loaded';
+  const message = isStoredAssessment ? storedAssessment.record.message : messageParam;
+  const analysis = isStoredAssessment ? storedAssessment.record.analysis : localAnalysis;
 
-  if (!message) {
+  if (assessmentId && storedAssessment.status !== 'loaded') {
+    return <SmsAssessmentStatus state={storedAssessment} />;
+  }
+
+  if (!message || !analysis) {
     return (
       <ScamScreen>
         <ScamText variant="screenTitle">No message to analyse</ScamText>
@@ -34,6 +50,8 @@ export default function ResultScreen() {
       </ScamScreen>
     );
   }
+
+  const riskColor = riskColors[analysis.riskLevel];
 
   return (
     <ScamScreen>
@@ -118,12 +136,22 @@ export default function ResultScreen() {
 
       <ActionButton
         label="See what we found"
-        onPress={() => router.push({ pathname: '/detail', params: { message } })}
+        onPress={() =>
+          router.push({
+            pathname: '/detail',
+            params: assessmentId ? { assessmentId } : { message },
+          })
+        }
       />
       <ActionButton
         label="What should I do?"
         variant="secondary"
-        onPress={() => router.push({ pathname: '/actions', params: { message } })}
+        onPress={() =>
+          router.push({
+            pathname: '/actions',
+            params: assessmentId ? { assessmentId } : { message },
+          })
+        }
       />
     </ScamScreen>
   );

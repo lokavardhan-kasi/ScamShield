@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import { SymbolView } from 'expo-symbols';
-import { Alert, Pressable, StyleSheet, View } from 'react-native';
+import { Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
 
 import {
   ActionButton,
@@ -11,6 +11,7 @@ import {
 } from '@/components/scamshield-ui';
 import { Colors, Spacing } from '@/constants/theme';
 import { openExternalUrl } from '@/utils/open-external-url';
+import { SmsMonitoringCard } from '@/components/sms-monitoring-card';
 
 const scamCategories = ['Digital arrest', 'Fake KYC', 'Courier parcel', 'UPI request'];
 
@@ -113,6 +114,8 @@ export default function HomeScreen() {
           </Pressable>
         ))}
       </View>
+
+      {Platform.OS === 'android' ? <SmsMonitoringCard /> : null}
 
       <View style={styles.section}>
         <ScamText variant="sectionTitle">Common scams in India</ScamText>
