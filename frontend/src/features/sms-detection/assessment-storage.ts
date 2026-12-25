@@ -1,6 +1,11 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-import type { MessageAnalysis, RiskLevel } from '@/features/analysis/types';
+import type {
+  AnalysisResult,
+  MessageAnalysis,
+  RiskLevel,
+  TextEngineModelLabel,
+} from '@/features/analysis/types';
 import type { SmsAssessmentRecord } from './assessment';
 
 export const MAX_STORED_ASSESSMENTS = 100;
@@ -60,6 +65,27 @@ function isMessageAnalysis(value: unknown): value is MessageAnalysis {
   );
 }
 
+function isTextEngineModelLabel(value: unknown): value is TextEngineModelLabel {
+  return value === 0 || value === 1 || value === 2 || value === 3 || value === 4;
+}
+
+function isAnalysisResult(value: unknown): value is AnalysisResult {
+  if (!isObject(value)) {
+    return false;
+  }
+
+  if (value.kind === 'rule-based') {
+    return isMessageAnalysis(value.analysis);
+  }
+
+  return (
+    value.kind === 'text-engine' &&
+    isTextEngineModelLabel(value.modelLabel) &&
+    typeof value.containsUrls === 'boolean' &&
+    value.urlAnalysis === 'not_executed'
+  );
+}
+
 function isSmsAssessmentRecord(value: unknown): value is SmsAssessmentRecord {
   return (
     isObject(value) &&
@@ -69,8 +95,35 @@ function isSmsAssessmentRecord(value: unknown): value is SmsAssessmentRecord {
     typeof value.message === 'string' &&
     typeof value.receivedAt === 'number' &&
     Number.isFinite(value.receivedAt) &&
-    isMessageAnalysis(value.analysis)
+    isAnalysisResult(value.analysis)
   );
+}
+
+function normalizeSmsAssessmentRecord(value: unknown): SmsAssessmentRecord | null {
+  if (!isObject(value)) {
+    return null;
+  }
+  if (isSmsAssessmentRecord(value)) {
+    return value;
+  }
+  if (
+    typeof value.assessmentId === 'string' &&
+    value.assessmentId.length > 0 &&
+    typeof value.sender === 'string' &&
+    typeof value.message === 'string' &&
+    typeof value.receivedAt === 'number' &&
+    Number.isFinite(value.receivedAt) &&
+    isMessageAnalysis(value.analysis)
+  ) {
+    return {
+      assessmentId: value.assessmentId,
+      sender: value.sender,
+      message: value.message,
+      receivedAt: value.receivedAt,
+      analysis: { kind: 'rule-based', analysis: value.analysis },
+    };
+  }
+  return null;
 }
 
 export class SQLiteAssessmentStorage implements AssessmentStorage {
@@ -125,10 +178,11 @@ export class SQLiteAssessmentStorage implements AssessmentStorage {
         cause: error,
       });
     }
-    if (!isSmsAssessmentRecord(record) || record.assessmentId !== assessmentId) {
+    const normalizedRecord = normalizeSmsAssessmentRecord(record);
+    if (!normalizedRecord || normalizedRecord.assessmentId !== assessmentId) {
       throw new Error(`Stored SMS assessment "${assessmentId}" is invalid.`);
     }
-    return record;
+    return normalizedRecord;
   }
 
   async deleteAssessment(assessmentId: string): Promise<void> {

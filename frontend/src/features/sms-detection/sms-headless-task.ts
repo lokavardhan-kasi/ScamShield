@@ -2,6 +2,8 @@ import type { AssessmentStorage } from './assessment-storage';
 import {
   assessmentStorage,
 } from './assessment-storage';
+import { analysisProvider } from '../analysis/analysis-provider';
+import type { AnalysisProvider } from '../analysis/analysis-provider';
 import { createSmsAssessmentRecord } from './assessment';
 import type { IncomingSms } from './assessment';
 import type { SmsPendingQueue } from './sms-pending-queue';
@@ -31,6 +33,7 @@ export async function processIncomingSmsTask(
   storage: AssessmentStorage = assessmentStorage,
   queue: SmsPendingQueue = smsPendingQueue,
   notifier: SmsAssessmentNotifier = smsAssessmentNotifier,
+  provider: AnalysisProvider = analysisProvider,
 ): Promise<void> {
   if (!isIncomingSms(payload)) {
     throw new TypeError('Headless SMS task received an invalid message envelope.');
@@ -40,8 +43,12 @@ export async function processIncomingSmsTask(
   for (let index = 0; index < pendingMessages.length; index += 1) {
     const sms = pendingMessages[index];
     try {
-      const assessment = createSmsAssessmentRecord(sms);
-      await storage.saveAssessment(assessment);
+      const savedAssessment = await storage.getAssessment(sms.messageId);
+      const assessment =
+        savedAssessment ?? (await createSmsAssessmentRecord(sms, provider));
+      if (!savedAssessment) {
+        await storage.saveAssessment(assessment);
+      }
       await notifier.notifyAssessment(assessment);
       await queue.acknowledge(sms.messageId);
     } catch (error) {

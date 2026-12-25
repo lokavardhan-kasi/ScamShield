@@ -13,19 +13,28 @@ export function SmsAssessmentStatus({ state }: Props) {
   }
 
   const loading = state.status === 'loading' || state.status === 'idle';
+  const analyzing = state.status === 'loading' && state.source === 'analysis';
   const missing = state.status === 'missing';
 
   return (
     <ScamScreen>
       <ScamText variant="screenTitle">
-        {loading ? 'Loading saved analysis' : 'Saved analysis unavailable'}
+        {loading
+          ? analyzing
+            ? 'Analyzing message'
+            : 'Loading saved analysis'
+          : 'Saved analysis unavailable'}
       </ScamText>
       <ScamText tone="secondary">
         {loading
-          ? 'Please wait while ScamShield retrieves this assessment.'
+          ? analyzing
+            ? 'Please wait while the Text Engine analyzes and saves this message. Its first request may take longer while the model loads.'
+            : 'Please wait while ScamShield retrieves this assessment.'
           : missing
             ? 'This assessment is no longer available. Scan the message again to review it.'
-            : 'ScamShield could not retrieve this assessment. Try scanning the message again.'}
+            : state.status === 'error' && state.source === 'analysis'
+              ? state.message ?? 'ScamShield could not analyze or save this message. Try again.'
+              : 'ScamShield could not retrieve this assessment. Try scanning the message again.'}
       </ScamText>
       <ActionButton label="Go to Scan" onPress={() => router.replace('/explore')} />
     </ScamScreen>

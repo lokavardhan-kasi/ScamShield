@@ -10,8 +10,8 @@ import {
 } from '@/components/scamshield-ui';
 import { SmsAssessmentStatus } from '@/components/sms-assessment-status';
 import { Colors, Spacing } from '@/constants/theme';
-import { analyzeMessage } from '@/features/analysis/rule-based-analyzer';
 import { getRouteParam } from '@/features/analysis/route-params';
+import { TEXT_ENGINE_MODEL_LABELS } from '@/features/analysis/types';
 import type { AnalysisFinding } from '@/features/analysis/types';
 import { useSmsAssessment } from '@/features/sms-detection/use-sms-assessment';
 
@@ -53,20 +53,26 @@ export default function DetailScreen() {
   }>();
   const assessmentId = getRouteParam(params.assessmentId);
   const messageParam = getRouteParam(params.message);
-  const storedAssessment = useSmsAssessment(assessmentId);
-  const localAnalysis = useMemo(
-    () => (assessmentId ? undefined : analyzeMessage(messageParam)),
-    [assessmentId, messageParam],
-  );
+  const storedAssessment = useSmsAssessment(assessmentId, messageParam);
   const isStoredAssessment = storedAssessment.status === 'loaded';
   const message = isStoredAssessment ? storedAssessment.record.message : messageParam;
-  const analysis = isStoredAssessment ? storedAssessment.record.analysis : localAnalysis;
+  const analysis = isStoredAssessment ? storedAssessment.record.analysis : undefined;
+  const ruleAnalysis = analysis?.kind === 'rule-based' ? analysis.analysis : undefined;
+  const textEngineAnalysis = analysis?.kind === 'text-engine' ? analysis : undefined;
+  const resolvedAssessmentId = isStoredAssessment
+    ? storedAssessment.record.assessmentId
+    : assessmentId;
   const messageParts = useMemo(
-    () => (analysis ? splitHighlightedMessage(message, analysis.findings) : []),
-    [message, analysis],
+    () =>
+      ruleAnalysis
+        ? splitHighlightedMessage(message, ruleAnalysis.findings)
+        : message
+          ? [{ text: message, highlighted: false }]
+          : [],
+    [message, ruleAnalysis],
   );
 
-  if (assessmentId && storedAssessment.status !== 'loaded') {
+  if ((assessmentId || messageParam) && storedAssessment.status !== 'loaded') {
     return <SmsAssessmentStatus state={storedAssessment} />;
   }
 
@@ -89,7 +95,9 @@ export default function DetailScreen() {
             ? router.back()
             : router.replace({
                 pathname: '/result',
-                params: assessmentId ? { assessmentId } : { message },
+                params: resolvedAssessmentId
+                  ? { assessmentId: resolvedAssessmentId }
+                  : { message },
               })
         }
         style={styles.backButton}
@@ -97,7 +105,13 @@ export default function DetailScreen() {
       <ScamText variant="screenTitle">What we found</ScamText>
 
       <SurfaceCard style={styles.messageCard}>
-        <Text accessibilityLabel="Original message with suspicious phrases highlighted" style={styles.originalMessage}>
+        <Text
+          accessibilityLabel={
+            ruleAnalysis
+              ? 'Original message with suspicious phrases highlighted'
+              : 'Original message'
+          }
+          style={styles.originalMessage}>
           {messageParts.map((part, index) =>
             part.highlighted ? (
               <Text key={`${part.text}-${index}`} style={styles.highlight}>
@@ -109,13 +123,15 @@ export default function DetailScreen() {
           )}
         </Text>
         <ScamText tone="secondary" variant="small">
-          Highlighted phrases were matched by local demo rules.
+          {ruleAnalysis
+            ? 'Highlighted phrases were matched by local demo rules.'
+            : 'The Text Engine returns a class prediction, not phrase-level evidence.'}
         </ScamText>
       </SurfaceCard>
 
       <ScamText variant="sectionTitle">Warning signs</ScamText>
-      {analysis.findings.length ? (
-        analysis.findings.map((finding) => (
+      {ruleAnalysis?.findings.length ? (
+        ruleAnalysis.findings.map((finding) => (
           <SurfaceCard key={finding.id} style={styles.findingCard}>
             <ScamText tone="danger" variant="label">
               {finding.title}
@@ -130,6 +146,21 @@ export default function DetailScreen() {
             </ScamText>
           </SurfaceCard>
         ))
+      ) : textEngineAnalysis ? (
+        <SurfaceCard>
+          <ScamText variant="label">
+            Model class {textEngineAnalysis.modelLabel}:&nbsp;
+            {TEXT_ENGINE_MODEL_LABELS[textEngineAnalysis.modelLabel]}
+          </ScamText>
+          <ScamText tone="secondary">
+            The Text Engine does not return specific warning phrases or findings.
+          </ScamText>
+          <ScamText tone="secondary" variant="small">
+            {textEngineAnalysis.containsUrls
+              ? 'A URL was detected, but URL analysis was not executed.'
+              : 'URL analysis was not executed.'}
+          </ScamText>
+        </SurfaceCard>
       ) : (
         <SurfaceCard>
           <ScamText tone="secondary">
@@ -143,7 +174,9 @@ export default function DetailScreen() {
         onPress={() =>
           router.push({
             pathname: '/actions',
-            params: assessmentId ? { assessmentId } : { message },
+            params: resolvedAssessmentId
+              ? { assessmentId: resolvedAssessmentId }
+              : { message },
           })
         }
       />

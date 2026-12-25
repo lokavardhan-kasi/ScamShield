@@ -10,11 +10,22 @@ This is an [Expo](https://expo.dev) project created with [`create-expo-app`](htt
    npm install
    ```
 
-2. Start the app
+2. Configure the Text Engine API origin by copying `.env.example` to `.env`
+   and setting `EXPO_PUBLIC_API_BASE_URL`. The origin must be reachable from
+   the target device; use a LAN-reachable address for physical-device testing
+   or an HTTPS deployment. Expo embeds `EXPO_PUBLIC_` values in the app bundle,
+   so do not put secrets in them.
+
+3. Start the app
 
    ```bash
    npx expo start
    ```
+
+Manual text scans call `POST /api/v1/analyze/text`. The Text Engine may take
+longer on its first request while loading the model. Incoming SMS processing
+continues to use the existing rule-based analysis until notification behavior
+for model labels is agreed.
 
 In the output, you'll find options to open the app in a
 

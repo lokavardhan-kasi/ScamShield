@@ -129,6 +129,10 @@ export interface SmsAssessmentNotifier {
 
 export const smsAssessmentNotifier: SmsAssessmentNotifier = {
   async notifyAssessment(record) {
+    if (record.analysis.kind !== 'rule-based') {
+      throw new TypeError('SMS notifications require a rule-based risk level.');
+    }
+
     const constants = await import('expo-constants');
     const configuredScheme = constants.default.expoConfig?.scheme;
     const scheme = Array.isArray(configuredScheme)
@@ -142,7 +146,7 @@ export const smsAssessmentNotifier: SmsAssessmentNotifier = {
     return module.notifyAssessment(
       record.assessmentId,
       record.sender,
-      record.analysis.riskLevel,
+      record.analysis.analysis.riskLevel,
       createAssessmentNotificationLink(scheme, record.assessmentId),
     );
   },

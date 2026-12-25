@@ -1,52 +1,90 @@
 import { useEffect, useState } from 'react';
 
+import {
+  getTextEngineErrorMessage,
+  textEngineAnalysisProvider,
+} from '../analysis/text-engine-provider';
+import { createManualAssessmentId } from './assessment';
 import type { SmsAssessmentRecord } from './assessment';
+import { createAndSaveManualAssessment } from './manual-assessment';
 import { assessmentStorage } from './assessment-storage';
 
 export type SmsAssessmentLoadState =
   | { status: 'idle' }
-  | { status: 'loading'; assessmentId: string }
+  | { status: 'loading'; assessmentId: string; source: 'load' | 'analysis' }
   | { status: 'missing'; assessmentId: string }
-  | { status: 'error'; assessmentId: string }
+  | {
+      status: 'error';
+      assessmentId: string;
+      source: 'load' | 'analysis';
+      message?: string;
+    }
   | { status: 'loaded'; assessmentId: string; record: SmsAssessmentRecord };
 
-export function useSmsAssessment(assessmentId: string): SmsAssessmentLoadState {
+export function useSmsAssessment(
+  assessmentId: string,
+  message = '',
+): SmsAssessmentLoadState {
   const [state, setState] = useState<SmsAssessmentLoadState>({ status: 'idle' });
+  const [manualAssessmentId] = useState(createManualAssessmentId);
+  const targetAssessmentId = assessmentId || (message ? manualAssessmentId : '');
 
   useEffect(() => {
-    if (!assessmentId) {
+    if (!targetAssessmentId) {
       return;
     }
 
     let active = true;
-    void assessmentStorage
-      .getAssessment(assessmentId)
+    const loadAssessment = assessmentId
+      ? assessmentStorage.getAssessment(assessmentId)
+      : createAndSaveManualAssessment(
+          message,
+          assessmentStorage,
+          textEngineAnalysisProvider,
+          targetAssessmentId,
+        );
+    void loadAssessment
       .then((record) => {
         if (active) {
           setState(
             record
-              ? { status: 'loaded', assessmentId, record }
-              : { status: 'missing', assessmentId },
+              ? { status: 'loaded', assessmentId: targetAssessmentId, record }
+              : { status: 'missing', assessmentId: targetAssessmentId },
           );
         }
       })
       .catch((error: unknown) => {
-        console.error('Could not load the saved SMS assessment.', error);
+        const source = assessmentId ? 'load' : 'analysis';
+        console.error(
+          source === 'load'
+            ? 'Could not load the saved SMS assessment.'
+            : 'Could not analyze and save the message assessment.',
+          error,
+        );
         if (active) {
-          setState({ status: 'error', assessmentId });
+          setState({
+            status: 'error',
+            assessmentId: targetAssessmentId,
+            source,
+            message: source === 'analysis' ? getTextEngineErrorMessage(error) : undefined,
+          });
         }
       });
 
     return () => {
       active = false;
     };
-  }, [assessmentId]);
+  }, [assessmentId, message, targetAssessmentId]);
 
-  if (!assessmentId) {
+  if (!targetAssessmentId) {
     return { status: 'idle' };
   }
-  if (state.status !== 'idle' && state.assessmentId === assessmentId) {
+  if (state.status !== 'idle' && state.assessmentId === targetAssessmentId) {
     return state;
   }
-  return { status: 'loading', assessmentId };
+  return {
+    status: 'loading',
+    assessmentId: targetAssessmentId,
+    source: assessmentId ? 'load' : 'analysis',
+  };
 }

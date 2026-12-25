@@ -30,3 +30,27 @@ export type MessageAnalysis = {
   findings: AnalysisFinding[];
   recommendations: SafetyStep[];
 };
+
+export type TextEngineModelLabel = 0 | 1 | 2 | 3 | 4;
+
+export type TextEngineAnalysis = {
+  kind: 'text-engine';
+  modelLabel: TextEngineModelLabel;
+  containsUrls: boolean;
+  urlAnalysis: 'not_executed';
+};
+
+export type RuleBasedAnalysis = {
+  kind: 'rule-based';
+  analysis: MessageAnalysis;
+};
+
+export type AnalysisResult = RuleBasedAnalysis | TextEngineAnalysis;
+
+export const TEXT_ENGINE_MODEL_LABELS: Record<TextEngineModelLabel, string> = {
+  0: 'Legitimate',
+  1: 'Impersonation or threats',
+  2: 'Financial scams',
+  3: 'Banking or KYC phishing',
+  4: 'Romance or extortion',
+};

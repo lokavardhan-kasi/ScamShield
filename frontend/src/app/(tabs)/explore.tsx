@@ -12,6 +12,11 @@ import {
 } from '@/components/scamshield-ui';
 import { Colors, Spacing } from '@/constants/theme';
 import { getRouteParam } from '@/features/analysis/route-params';
+import {
+  getTextEngineErrorMessage,
+  textEngineAnalysisProvider,
+} from '@/features/analysis/text-engine-provider';
+import { createAndSaveManualAssessment } from '@/features/sms-detection/manual-assessment';
 import { HOME_ROUTE } from '@/utils/routes';
 
 const MAX_MESSAGE_LENGTH = 5000;
@@ -37,6 +42,7 @@ export default function ScanScreen() {
   );
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [validationError, setValidationError] = useState('');
+  const [analysisError, setAnalysisError] = useState('');
 
   const pasteFromClipboard = useCallback(async () => {
     try {
@@ -67,10 +73,21 @@ export default function ScanScreen() {
     }
 
     setValidationError('');
+    setAnalysisError('');
     setIsAnalyzing(true);
-    await new Promise<void>((resolve) => setTimeout(resolve, 450));
-    setIsAnalyzing(false);
-    router.push({ pathname: '/result', params: { message: trimmedMessage } });
+    try {
+      const assessment = await createAndSaveManualAssessment(
+        trimmedMessage,
+        undefined,
+        textEngineAnalysisProvider,
+      );
+      router.push({ pathname: '/result', params: { assessmentId: assessment.assessmentId } });
+    } catch (error) {
+      console.error('Could not analyze and save the manual message assessment.', error);
+      setAnalysisError(getTextEngineErrorMessage(error));
+    } finally {
+      setIsAnalyzing(false);
+    }
   };
 
   const clearMessage = () => {
@@ -142,10 +159,15 @@ export default function ScanScreen() {
               {validationError}
             </ScamText>
           ) : null}
+          {analysisError ? (
+            <ScamText tone="danger" variant="small">
+              {analysisError}
+            </ScamText>
+          ) : null}
           <ActionButton
             label="Analyse message"
             loading={isAnalyzing}
-            loadingLabel="Checking locally…"
+            loadingLabel="Analyzing message…"
             onPress={() => void analyse()}
           />
         </>
@@ -163,8 +185,8 @@ export default function ScanScreen() {
 
       <SurfaceCard style={styles.disclaimer}>
         <ScamText tone="secondary" variant="small">
-          ScamShield’s local demo rules flag common warning signs. This is not an AI service and
-          cannot guarantee that a message is safe or a scam.
+          Manual text scans use the Text Engine’s model class prediction. Incoming SMS alerts still
+          use local demo rules. Neither can guarantee that a message is safe or a scam.
         </ScamText>
       </SurfaceCard>
     </ScamScreen>

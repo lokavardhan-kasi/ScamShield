@@ -5,6 +5,7 @@ from app.schemas import (
     AnalysisResponse,
     ImageAnalysisRequest,
     TextAnalysisRequest,
+    TextModelAnalysisResponse,
     URLAnalysisRequest,
 )
 from app.services.analysis_service import (
@@ -23,11 +24,11 @@ async def health_check() -> dict[str, str]:
 
 @app.post(
     f"{settings.api_v1_prefix}/analyze/text",
-    response_model=AnalysisResponse,
+    response_model=TextModelAnalysisResponse,
 )
 async def analyze_text_endpoint(
     request: TextAnalysisRequest,
-) -> AnalysisResponse:
+) -> TextModelAnalysisResponse:
     return await analyze_text(request)
 
 

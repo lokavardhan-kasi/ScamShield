@@ -16,7 +16,13 @@ require.extensions['.ts'] = function loadTypeScript(module, filename) {
 };
 
 const { analyzeMessage } = require('../src/features/analysis/rule-based-analyzer.ts');
+const {
+  RuleBasedAnalysisProvider,
+} = require('../src/features/analysis/analysis-provider.ts');
 const { createSmsAssessmentRecord } = require('../src/features/sms-detection/assessment.ts');
+const {
+  createAndSaveManualAssessment,
+} = require('../src/features/sms-detection/manual-assessment.ts');
 const {
   createAssessmentNotificationLink,
   mapRuntimePermissionStatus,
@@ -26,6 +32,8 @@ const {
   MAX_STORED_ASSESSMENTS,
   SQLiteAssessmentStorage,
 } = require('../src/features/sms-detection/assessment-storage.ts');
+
+const asRuleBased = (analysis) => ({ kind: 'rule-based', analysis });
 
 class NodeSqliteDatabase {
   constructor() {
@@ -60,7 +68,7 @@ class NodeSqliteDatabase {
   }
 }
 
-function createTestRecord(messageId, receivedAt = 1_700_000_000_000) {
+async function createTestRecord(messageId, receivedAt = 1_700_000_000_000) {
   return createSmsAssessmentRecord({
     messageId,
     sender: '+15551234567',
@@ -69,7 +77,19 @@ function createTestRecord(messageId, receivedAt = 1_700_000_000_000) {
   });
 }
 
-test('assessment adapter preserves SMS metadata and delegates analysis', () => {
+test('rule-based provider delegates asynchronously without changing analyzer output', async () => {
+  const calls = [];
+  const provider = new RuleBasedAnalysisProvider((message) => {
+    calls.push(message);
+    return analyzeMessage(message);
+  });
+  const message = 'Share your OTP now.';
+
+  assert.deepEqual(await provider.analyze(message), asRuleBased(analyzeMessage(message)));
+  assert.deepEqual(calls, [message]);
+});
+
+test('assessment adapter preserves SMS metadata and delegates analysis', async () => {
   const sms = {
     messageId: 'message-123',
     sender: '+15551234567',
@@ -77,18 +97,33 @@ test('assessment adapter preserves SMS metadata and delegates analysis', () => {
     receivedAt: 1_700_000_000_000,
   };
 
-  const record = createSmsAssessmentRecord(sms);
+  const providerCalls = [];
+  const record = await createSmsAssessmentRecord(sms, {
+    async analyze(message) {
+      providerCalls.push(message);
+      await Promise.resolve();
+      return asRuleBased(analyzeMessage(message));
+    },
+  });
 
   assert.deepEqual(record, {
     assessmentId: sms.messageId,
     sender: sms.sender,
     message: sms.body,
     receivedAt: sms.receivedAt,
-    analysis: analyzeMessage(sms.body),
+    analysis: asRuleBased(analyzeMessage(sms.body)),
   });
+  assert.deepEqual(providerCalls, [sms.body]);
 });
 
-test('headless SMS task stores the assessment produced by the existing adapter', async () => {
+test('incoming SMS defaults to rule analysis with a notification-compatible risk level', async () => {
+  const record = await createTestRecord('notification-compatible');
+
+  assert.equal(record.analysis.kind, 'rule-based');
+  assert.ok(['Low', 'Medium', 'High'].includes(record.analysis.analysis.riskLevel));
+});
+
+test('headless SMS task awaits provider analysis before saving and notifying', async () => {
   const sms = {
     messageId: 'message-headless',
     sender: '+15551234567',
@@ -97,6 +132,10 @@ test('headless SMS task stores the assessment produced by the existing adapter',
   };
   let savedAssessment;
   const calls = [];
+  let releaseAnalysis;
+  const analysisGate = new Promise((resolve) => {
+    releaseAnalysis = resolve;
+  });
   const queue = {
     async listPending() {
       return [sms];
@@ -115,7 +154,7 @@ test('headless SMS task stores the assessment produced by the existing adapter',
     },
   };
 
-  await processIncomingSmsTask(sms, {
+  const processing = processIncomingSmsTask(sms, {
     async saveAssessment(record) {
       calls.push('save');
       savedAssessment = record;
@@ -124,10 +163,73 @@ test('headless SMS task stores the assessment produced by the existing adapter',
       return null;
     },
     async deleteAssessment() {},
-  }, queue, notifier);
+  }, queue, notifier, {
+    async analyze(message) {
+      calls.push(`analyze:${message}`);
+      await analysisGate;
+      return asRuleBased(analyzeMessage(message));
+    },
+  });
 
-  assert.deepEqual(savedAssessment, createSmsAssessmentRecord(sms));
-  assert.deepEqual(calls, ['save', `notify:${sms.messageId}`, `acknowledge:${sms.messageId}`]);
+  await Promise.resolve();
+  assert.equal(savedAssessment, undefined);
+  releaseAnalysis();
+  await processing;
+  assert.deepEqual(savedAssessment, await createSmsAssessmentRecord(sms));
+  assert.deepEqual(calls, [
+    `analyze:${sms.body}`,
+    'save',
+    `notify:${sms.messageId}`,
+    `acknowledge:${sms.messageId}`,
+  ]);
+});
+
+test('manual assessments are saved and can be reused without another provider call', async (context) => {
+  const database = new NodeSqliteDatabase();
+  context.after(() => database.close());
+  const storage = new SQLiteAssessmentStorage(async () => database);
+  let providerCalls = 0;
+  const provider = {
+    async analyze(message) {
+      providerCalls += 1;
+      return asRuleBased(analyzeMessage(message));
+    },
+  };
+  const record = await createAndSaveManualAssessment(
+    'Your account will be blocked. Share your OTP now.',
+    storage,
+    provider,
+    'manual-assessment-1',
+  );
+
+  assert.deepEqual(await storage.getAssessment(record.assessmentId), record);
+  assert.equal(providerCalls, 1);
+});
+
+test('manual assessment provider failures do not save partial assessments', async () => {
+  let saveCalled = false;
+  await assert.rejects(
+    createAndSaveManualAssessment(
+      'A message that cannot be analyzed.',
+      {
+        async saveAssessment() {
+          saveCalled = true;
+        },
+        async getAssessment() {
+          return null;
+        },
+        async deleteAssessment() {},
+      },
+      {
+        async analyze() {
+          throw new Error('Manual analysis failed');
+        },
+      },
+      'manual-failure',
+    ),
+    /Manual analysis failed/,
+  );
+  assert.equal(saveCalled, false);
 });
 
 test('headless SMS task rejects malformed envelopes without saving', async () => {
@@ -203,17 +305,74 @@ test('headless SMS task retries the queued message when SQLite persistence fails
   assert.equal(notificationCalled, false);
 });
 
-test('headless task does not create duplicate notifications when a queued assessment retries', async () => {
+test('headless SMS task retries and does not save when provider analysis fails', async () => {
+  const sms = {
+    messageId: 'message-analysis-failure',
+    sender: '+15551234567',
+    body: 'Your bank account will be blocked.',
+    receivedAt: 1_700_000_000_000,
+  };
+  const calls = [];
+
+  await assert.rejects(
+    processIncomingSmsTask(
+      sms,
+      {
+        async saveAssessment() {
+          calls.push('save');
+        },
+        async getAssessment() {
+          return null;
+        },
+        async deleteAssessment() {},
+      },
+      {
+        async listPending() {
+          return [sms];
+        },
+        async acknowledge() {
+          calls.push('acknowledge');
+        },
+        async retry(messageId) {
+          calls.push(`retry:${messageId}`);
+        },
+      },
+      {
+        async notifyAssessment() {
+          calls.push('notify');
+          return 'posted';
+        },
+      },
+      {
+        async analyze() {
+          throw new Error('Analysis provider unavailable');
+        },
+      },
+    ),
+    /Analysis provider unavailable/,
+  );
+
+  assert.deepEqual(calls, ['retry:message-analysis-failure']);
+});
+
+test('headless retries reuse the saved assessment without analyzing it again', async () => {
   const sms = {
     messageId: 'message-notification-dedupe',
     sender: '+15551234567',
     body: 'Your bank account will be blocked. Share your OTP now.',
     receivedAt: 1_700_000_000_000,
   };
+  const records = new Map();
   const deliveredIds = new Set();
   let notificationCount = 0;
+  let providerCallCount = 0;
+  let shouldFailNotification = true;
   const notifier = {
     async notifyAssessment(record) {
+      if (shouldFailNotification) {
+        shouldFailNotification = false;
+        throw new Error('Notification temporarily unavailable');
+      }
       if (deliveredIds.has(record.assessmentId)) {
         return 'duplicate';
       }
@@ -223,9 +382,11 @@ test('headless task does not create duplicate notifications when a queued assess
     },
   };
   const storage = {
-    async saveAssessment() {},
-    async getAssessment() {
-      return null;
+    async saveAssessment(record) {
+      records.set(record.assessmentId, record);
+    },
+    async getAssessment(assessmentId) {
+      return records.get(assessmentId) ?? null;
     },
     async deleteAssessment() {},
   };
@@ -236,10 +397,20 @@ test('headless task does not create duplicate notifications when a queued assess
     async acknowledge() {},
     async retry() {},
   };
+  const provider = {
+    async analyze(message) {
+      providerCallCount += 1;
+      return asRuleBased(analyzeMessage(message));
+    },
+  };
 
-  await processIncomingSmsTask(sms, storage, queue, notifier);
-  await processIncomingSmsTask(sms, storage, queue, notifier);
+  await assert.rejects(
+    processIncomingSmsTask(sms, storage, queue, notifier, provider),
+    /Notification temporarily unavailable/,
+  );
+  await processIncomingSmsTask(sms, storage, queue, notifier, provider);
 
+  assert.equal(providerCallCount, 1);
   assert.equal(notificationCount, 1);
 });
 
@@ -301,13 +472,62 @@ test('assessment storage retrieves, deletes, and reports missing records', async
   const database = new NodeSqliteDatabase();
   context.after(() => database.close());
   const storage = new SQLiteAssessmentStorage(async () => database);
-  const record = createTestRecord('message-123');
+  const record = await createTestRecord('message-123');
 
   await storage.saveAssessment(record);
   assert.deepEqual(await storage.getAssessment(record.assessmentId), record);
 
   await storage.deleteAssessment(record.assessmentId);
   assert.equal(await storage.getAssessment(record.assessmentId), null);
+});
+
+test('assessment storage loads legacy untagged rule-based records', async (context) => {
+  const database = new NodeSqliteDatabase();
+  context.after(() => database.close());
+  const storage = new SQLiteAssessmentStorage(async () => database);
+  const record = await createTestRecord('legacy-message');
+  const legacyRecord = {
+    ...record,
+    analysis: record.analysis.analysis,
+  };
+
+  await storage.saveAssessment(record);
+  await database.runAsync(
+    'UPDATE sms_assessments SET record_json = ? WHERE assessment_id = ?',
+    JSON.stringify(legacyRecord),
+    record.assessmentId,
+  );
+
+  assert.deepEqual(await storage.getAssessment(record.assessmentId), record);
+});
+
+test('assessment storage persists the Text Engine model result without changing its class', async (context) => {
+  const database = new NodeSqliteDatabase();
+  context.after(() => database.close());
+  const storage = new SQLiteAssessmentStorage(async () => database);
+  const record = await createAndSaveManualAssessment(
+    'A message containing a URL: https://example.com',
+    storage,
+    {
+      async analyze() {
+        return {
+          kind: 'text-engine',
+          modelLabel: 3,
+          containsUrls: true,
+          urlAnalysis: 'not_executed',
+        };
+      },
+    },
+    'text-engine-assessment',
+  );
+
+  assert.deepEqual(record.analysis, {
+    kind: 'text-engine',
+    modelLabel: 3,
+    containsUrls: true,
+    urlAnalysis: 'not_executed',
+  });
+  assert.deepEqual(await storage.getAssessment(record.assessmentId), record);
 });
 
 test('assessment storage retains only the newest bounded set', async (context) => {
@@ -317,7 +537,7 @@ test('assessment storage retains only the newest bounded set', async (context) =
 
   for (let index = 0; index <= MAX_STORED_ASSESSMENTS; index += 1) {
     await storage.saveAssessment(
-      createTestRecord(`message-${index}`, 1_700_000_000_000 + index),
+      await createTestRecord(`message-${index}`, 1_700_000_000_000 + index),
     );
   }
 

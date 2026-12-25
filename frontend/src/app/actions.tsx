@@ -1,5 +1,4 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 
 import {
@@ -10,7 +9,6 @@ import {
 } from '@/components/scamshield-ui';
 import { SmsAssessmentStatus } from '@/components/sms-assessment-status';
 import { Colors, Spacing } from '@/constants/theme';
-import { analyzeMessage } from '@/features/analysis/rule-based-analyzer';
 import { getRouteParam } from '@/features/analysis/route-params';
 import { useSmsAssessment } from '@/features/sms-detection/use-sms-assessment';
 import { openExternalUrl } from '@/utils/open-external-url';
@@ -23,22 +21,23 @@ export default function ActionsScreen() {
   }>();
   const assessmentId = getRouteParam(params.assessmentId);
   const messageParam = getRouteParam(params.message);
-  const storedAssessment = useSmsAssessment(assessmentId);
-  const localAnalysis = useMemo(
-    () => (assessmentId ? undefined : analyzeMessage(messageParam)),
-    [assessmentId, messageParam],
-  );
+  const storedAssessment = useSmsAssessment(assessmentId, messageParam);
   const isStoredAssessment = storedAssessment.status === 'loaded';
   const message = isStoredAssessment ? storedAssessment.record.message : messageParam;
-  const analysis = isStoredAssessment ? storedAssessment.record.analysis : localAnalysis;
-  const findingIds = new Set(analysis?.findings.map((finding) => finding.id) ?? []);
+  const analysis = isStoredAssessment ? storedAssessment.record.analysis : undefined;
+  const ruleAnalysis = analysis?.kind === 'rule-based' ? analysis.analysis : undefined;
+  const isTextEngineAnalysis = analysis?.kind === 'text-engine';
+  const resolvedAssessmentId = isStoredAssessment
+    ? storedAssessment.record.assessmentId
+    : assessmentId;
+  const findingIds = new Set(ruleAnalysis?.findings.map((finding) => finding.id) ?? []);
   const urgent =
-    analysis?.riskLevel === 'High' ||
+    ruleAnalysis?.riskLevel === 'High' ||
     findingIds.has('payment-pressure') ||
     findingIds.has('digital-arrest');
   const needsOtpWarning = findingIds.has('otp-request');
 
-  if (assessmentId && storedAssessment.status !== 'loaded') {
+  if ((assessmentId || messageParam) && storedAssessment.status !== 'loaded') {
     return <SmsAssessmentStatus state={storedAssessment} />;
   }
 
@@ -62,59 +61,83 @@ export default function ActionsScreen() {
             ? router.back()
             : router.replace({
                 pathname: '/result',
-                params: assessmentId ? { assessmentId } : { message },
+                params: resolvedAssessmentId
+                  ? { assessmentId: resolvedAssessmentId }
+                  : { message },
               })
         }
         style={styles.backButton}
       />
       <ScamText variant="screenTitle">What to do now</ScamText>
 
-      <SurfaceCard style={styles.warningCard}>
-        <ScamText tone="onPrimary" variant="sectionTitle">
-          {urgent ? 'Pause. Do not pay.' : 'Pause and verify first.'}
-        </ScamText>
-        {needsOtpWarning ? (
-          <ScamText tone="onPrimary">
-            Never share an OTP, PIN or password with the sender.
+      {ruleAnalysis ? (
+        <SurfaceCard style={styles.warningCard}>
+          <ScamText tone="onPrimary" variant="sectionTitle">
+            {urgent ? 'Pause. Do not pay.' : 'Pause and verify first.'}
           </ScamText>
-        ) : null}
-        {findingIds.has('remote-access') ? (
-          <ScamText tone="onPrimary">
-            Do not install an app or share your screen at the sender’s request.
+          {needsOtpWarning ? (
+            <ScamText tone="onPrimary">
+              Never share an OTP, PIN or password with the sender.
+            </ScamText>
+          ) : null}
+          {findingIds.has('remote-access') ? (
+            <ScamText tone="onPrimary">
+              Do not install an app or share your screen at the sender’s request.
+            </ScamText>
+          ) : null}
+          {findingIds.has('digital-arrest') ? (
+            <ScamText tone="onPrimary">
+              Police do not arrest people over video calls or demand money to end an investigation.
+            </ScamText>
+          ) : null}
+          {!needsOtpWarning &&
+          !findingIds.has('remote-access') &&
+          !findingIds.has('digital-arrest') ? (
+            <ScamText tone="onPrimary">
+              Don’t act on urgent requests until you have verified them independently.
+            </ScamText>
+          ) : null}
+        </SurfaceCard>
+      ) : (
+        <SurfaceCard style={styles.warningCard}>
+          <ScamText tone="onPrimary" variant="sectionTitle">
+            Pause and verify first.
           </ScamText>
-        ) : null}
-        {findingIds.has('digital-arrest') ? (
           <ScamText tone="onPrimary">
-            Police do not arrest people over video calls or demand money to end an investigation.
+            General safety reminder: verify unexpected requests independently. This is not a
+            recommendation generated by the model.
           </ScamText>
-        ) : null}
-        {!needsOtpWarning &&
-        !findingIds.has('remote-access') &&
-        !findingIds.has('digital-arrest') ? (
-          <ScamText tone="onPrimary">
-            Don’t act on urgent requests until you have verified them independently.
-          </ScamText>
-        ) : null}
-      </SurfaceCard>
+        </SurfaceCard>
+      )}
 
-      <SurfaceCard style={styles.stepsCard}>
-        <ScamText variant="sectionTitle">Recommended steps</ScamText>
-        {analysis.recommendations.map((step, index) => (
-          <View key={step.title} style={styles.stepRow}>
-            <View style={styles.stepNumber}>
-              <ScamText tone="onPrimary" variant="label">
-                {index + 1}
-              </ScamText>
+      {ruleAnalysis ? (
+        <SurfaceCard style={styles.stepsCard}>
+          <ScamText variant="sectionTitle">Recommended steps</ScamText>
+          {ruleAnalysis.recommendations.map((step, index) => (
+            <View key={step.title} style={styles.stepRow}>
+              <View style={styles.stepNumber}>
+                <ScamText tone="onPrimary" variant="label">
+                  {index + 1}
+                </ScamText>
+              </View>
+              <View style={styles.stepCopy}>
+                <ScamText variant="label">{step.title}</ScamText>
+                <ScamText tone="secondary" variant="small">
+                  {step.description}
+                </ScamText>
+              </View>
             </View>
-            <View style={styles.stepCopy}>
-              <ScamText variant="label">{step.title}</ScamText>
-              <ScamText tone="secondary" variant="small">
-                {step.description}
-              </ScamText>
-            </View>
-          </View>
-        ))}
-      </SurfaceCard>
+          ))}
+        </SurfaceCard>
+      ) : isTextEngineAnalysis ? (
+        <SurfaceCard style={styles.stepsCard}>
+          <ScamText variant="sectionTitle">Recommendations unavailable</ScamText>
+          <ScamText tone="secondary">
+            The Text Engine returns a class prediction only; it does not provide tailored
+            recommendations.
+          </ScamText>
+        </SurfaceCard>
+      ) : null}
 
       <ScamText variant="sectionTitle">Report it officially</ScamText>
       <ActionButton

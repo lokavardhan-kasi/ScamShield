@@ -1,5 +1,4 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import {
@@ -10,8 +9,8 @@ import {
 } from '@/components/scamshield-ui';
 import { SmsAssessmentStatus } from '@/components/sms-assessment-status';
 import { Colors, Spacing } from '@/constants/theme';
-import { analyzeMessage } from '@/features/analysis/rule-based-analyzer';
 import { getRouteParam } from '@/features/analysis/route-params';
+import { TEXT_ENGINE_MODEL_LABELS } from '@/features/analysis/types';
 import type { RiskLevel } from '@/features/analysis/types';
 import { useSmsAssessment } from '@/features/sms-detection/use-sms-assessment';
 
@@ -28,16 +27,17 @@ export default function ResultScreen() {
   }>();
   const assessmentId = getRouteParam(params.assessmentId);
   const messageParam = getRouteParam(params.message);
-  const storedAssessment = useSmsAssessment(assessmentId);
-  const localAnalysis = useMemo(
-    () => (assessmentId ? undefined : analyzeMessage(messageParam)),
-    [assessmentId, messageParam],
-  );
+  const storedAssessment = useSmsAssessment(assessmentId, messageParam);
   const isStoredAssessment = storedAssessment.status === 'loaded';
   const message = isStoredAssessment ? storedAssessment.record.message : messageParam;
-  const analysis = isStoredAssessment ? storedAssessment.record.analysis : localAnalysis;
+  const analysis = isStoredAssessment ? storedAssessment.record.analysis : undefined;
+  const ruleAnalysis = analysis?.kind === 'rule-based' ? analysis.analysis : undefined;
+  const textEngineAnalysis = analysis?.kind === 'text-engine' ? analysis : undefined;
+  const resolvedAssessmentId = isStoredAssessment
+    ? storedAssessment.record.assessmentId
+    : assessmentId;
 
-  if (assessmentId && storedAssessment.status !== 'loaded') {
+  if ((assessmentId || messageParam) && storedAssessment.status !== 'loaded') {
     return <SmsAssessmentStatus state={storedAssessment} />;
   }
 
@@ -51,7 +51,7 @@ export default function ResultScreen() {
     );
   }
 
-  const riskColor = riskColors[analysis.riskLevel];
+  const riskColor = ruleAnalysis ? riskColors[ruleAnalysis.riskLevel] : undefined;
 
   return (
     <ScamScreen>
@@ -62,84 +62,120 @@ export default function ResultScreen() {
         style={styles.backButton}
       />
 
-      <SurfaceCard style={styles.scoreCard}>
-        <View style={[styles.scoreCircle, { borderColor: riskColor }]}>
-          <ScamText variant="large" style={{ color: riskColor }}>
-            {analysis.score}
-          </ScamText>
-          <ScamText tone="secondary" variant="small">
-            / 100
-          </ScamText>
-        </View>
-        <View style={[styles.riskBadge, { backgroundColor: riskColor }]}>
-          <ScamText tone="onPrimary" variant="label">
-            {analysis.riskLevel.toUpperCase()} RISK
-          </ScamText>
-        </View>
-        <ScamText variant="sectionTitle" style={styles.category}>
-          {analysis.category}
-        </ScamText>
-        <ScamText tone="secondary" style={styles.summary}>
-          {analysis.summary}
-        </ScamText>
-      </SurfaceCard>
-
-      <View style={styles.riskLevels}>
-        {(['Low', 'Medium', 'High'] as const).map((level) => {
-          const selected = analysis.riskLevel === level;
-          return (
-            <View
-              key={level}
-              style={[
-                styles.riskLevel,
-                {
-                  backgroundColor: selected ? riskColors[level] : Colors.light.backgroundSelected,
-                  borderColor: selected ? riskColors[level] : Colors.light.backgroundSelected,
-                },
-              ]}>
-              <ScamText
-                tone={selected ? 'onPrimary' : 'secondary'}
-                variant="small"
-                style={styles.riskLevelText}>
-                {level}
+      {ruleAnalysis && riskColor ? (
+        <>
+          <SurfaceCard style={styles.scoreCard}>
+            <View style={[styles.scoreCircle, { borderColor: riskColor }]}>
+              <ScamText variant="large" style={{ color: riskColor }}>
+                {ruleAnalysis.score}
+              </ScamText>
+              <ScamText tone="secondary" variant="small">
+                / 100
               </ScamText>
             </View>
-          );
-        })}
-      </View>
-
-      <SurfaceCard style={styles.reasonsCard}>
-        <ScamText variant="sectionTitle">Why we flagged it</ScamText>
-        {analysis.reasons.length ? (
-          analysis.reasons.map((reason) => (
-            <View key={reason} style={styles.reasonRow}>
-              <View style={styles.reasonDot} />
-              <ScamText tone="secondary" style={styles.reasonText}>
-                {reason}
+            <View style={[styles.riskBadge, { backgroundColor: riskColor }]}>
+              <ScamText tone="onPrimary" variant="label">
+                {ruleAnalysis.riskLevel.toUpperCase()} RISK
               </ScamText>
             </View>
-          ))
-        ) : (
-          <ScamText tone="secondary">
-            No common indicators matched. Stay cautious and verify unexpected requests through
-            official channels.
-          </ScamText>
-        )}
-      </SurfaceCard>
+            <ScamText variant="sectionTitle" style={styles.category}>
+              {ruleAnalysis.category}
+            </ScamText>
+            <ScamText tone="secondary" style={styles.summary}>
+              {ruleAnalysis.summary}
+            </ScamText>
+          </SurfaceCard>
 
-      <SurfaceCard style={styles.disclaimer}>
-        <ScamText tone="secondary" variant="small">
-          This is a local rule-based demo, not an AI service. It can miss scams or flag legitimate
-          messages; it cannot guarantee safety.
-        </ScamText>
-      </SurfaceCard>
+          <View style={styles.riskLevels}>
+            {(['Low', 'Medium', 'High'] as const).map((level) => {
+              const selected = ruleAnalysis.riskLevel === level;
+              return (
+                <View
+                  key={level}
+                  style={[
+                    styles.riskLevel,
+                    {
+                      backgroundColor: selected
+                        ? riskColors[level]
+                        : Colors.light.backgroundSelected,
+                      borderColor: selected
+                        ? riskColors[level]
+                        : Colors.light.backgroundSelected,
+                    },
+                  ]}>
+                  <ScamText
+                    tone={selected ? 'onPrimary' : 'secondary'}
+                    variant="small"
+                    style={styles.riskLevelText}>
+                    {level}
+                  </ScamText>
+                </View>
+              );
+            })}
+          </View>
+
+          <SurfaceCard style={styles.reasonsCard}>
+            <ScamText variant="sectionTitle">Why we flagged it</ScamText>
+            {ruleAnalysis.reasons.length ? (
+              ruleAnalysis.reasons.map((reason) => (
+                <View key={reason} style={styles.reasonRow}>
+                  <View style={styles.reasonDot} />
+                  <ScamText tone="secondary" style={styles.reasonText}>
+                    {reason}
+                  </ScamText>
+                </View>
+              ))
+            ) : (
+              <ScamText tone="secondary">
+                No common indicators matched. Stay cautious and verify unexpected requests through
+                official channels.
+              </ScamText>
+            )}
+          </SurfaceCard>
+
+          <SurfaceCard style={styles.disclaimer}>
+            <ScamText tone="secondary" variant="small">
+              This is a local rule-based demo. It can miss scams or flag legitimate messages; it
+              cannot guarantee safety.
+            </ScamText>
+          </SurfaceCard>
+        </>
+      ) : textEngineAnalysis ? (
+        <>
+          <SurfaceCard style={styles.scoreCard}>
+            <ScamText tone="secondary" variant="label">
+              TEXT ENGINE MODEL CLASS {textEngineAnalysis.modelLabel}
+            </ScamText>
+            <ScamText variant="sectionTitle" style={styles.category}>
+              {TEXT_ENGINE_MODEL_LABELS[textEngineAnalysis.modelLabel]}
+            </ScamText>
+            <ScamText tone="secondary" style={styles.summary}>
+              This is the model’s class prediction only. It does not provide a risk score or
+              phrase-level evidence.
+            </ScamText>
+            <ScamText tone="secondary" variant="small">
+              {textEngineAnalysis.containsUrls
+                ? 'This message contains a URL; URL analysis was not executed.'
+                : 'URL analysis was not executed.'}
+            </ScamText>
+          </SurfaceCard>
+          <SurfaceCard style={styles.disclaimer}>
+            <ScamText tone="secondary" variant="small">
+              A model class is not a guarantee that a message is safe or a scam. Verify unexpected
+              requests independently.
+            </ScamText>
+          </SurfaceCard>
+        </>
+      ) : null}
 
       <ActionButton
         label="See what we found"
         onPress={() =>
           router.push({
             pathname: '/detail',
-            params: assessmentId ? { assessmentId } : { message },
+            params: resolvedAssessmentId
+              ? { assessmentId: resolvedAssessmentId }
+              : { message },
           })
         }
       />
@@ -149,7 +185,9 @@ export default function ResultScreen() {
         onPress={() =>
           router.push({
             pathname: '/actions',
-            params: assessmentId ? { assessmentId } : { message },
+            params: resolvedAssessmentId
+              ? { assessmentId: resolvedAssessmentId }
+              : { message },
           })
         }
       />

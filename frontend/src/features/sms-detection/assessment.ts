@@ -1,5 +1,6 @@
-import { analyzeMessage } from '../analysis/rule-based-analyzer';
-import type { MessageAnalysis } from '../analysis/types';
+import { analysisProvider } from '../analysis/analysis-provider';
+import type { AnalysisProvider } from '../analysis/analysis-provider';
+import type { AnalysisResult } from '../analysis/types';
 
 export type IncomingSms = {
   messageId: string;
@@ -13,10 +14,17 @@ export type SmsAssessmentRecord = {
   sender: string;
   message: string;
   receivedAt: number;
-  analysis: MessageAnalysis;
+  analysis: AnalysisResult;
 };
 
-export function createSmsAssessmentRecord(sms: IncomingSms): SmsAssessmentRecord {
+export function createManualAssessmentId(): string {
+  return `manual-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export async function createSmsAssessmentRecord(
+  sms: IncomingSms,
+  provider: AnalysisProvider = analysisProvider,
+): Promise<SmsAssessmentRecord> {
   if (!sms.messageId.trim()) {
     throw new TypeError('SMS messageId must not be empty.');
   }
@@ -24,11 +32,29 @@ export function createSmsAssessmentRecord(sms: IncomingSms): SmsAssessmentRecord
     throw new TypeError('SMS receivedAt must be a non-negative timestamp.');
   }
 
+  const analysis = await provider.analyze(sms.body);
   return {
     assessmentId: sms.messageId,
     sender: sms.sender,
     message: sms.body,
     receivedAt: sms.receivedAt,
-    analysis: analyzeMessage(sms.body),
+    analysis,
   };
+}
+
+export function createManualAssessmentRecord(
+  message: string,
+  provider: AnalysisProvider = analysisProvider,
+  assessmentId = createManualAssessmentId(),
+): Promise<SmsAssessmentRecord> {
+  const receivedAt = Date.now();
+  return createSmsAssessmentRecord(
+    {
+      messageId: assessmentId,
+      sender: 'Manual scan',
+      body: message,
+      receivedAt,
+    },
+    provider,
+  );
 }
