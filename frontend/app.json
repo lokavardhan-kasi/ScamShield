@@ -44,6 +44,17 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "c193a465-4da8-4ca4-86a8-9b256790442d"
+      }
+    },
+    "owner": "lokavardhan"
   }
 }
